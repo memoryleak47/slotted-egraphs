@@ -4,7 +4,7 @@ use crate::EGraph;
 use crate::PartialOrder;
 
 /// A match of a partial-order pattern against one [`PartialOrder`] node of an e-class.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct PoMatch {
     /// The e-class containing the matched node.
     pub class: Id,
