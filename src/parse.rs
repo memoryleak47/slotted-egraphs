@@ -8,6 +8,8 @@ pub enum ParseError {
     FromSyntaxFailed(Vec<SyntaxElem>),
     ExpectedColonEquals(Vec<Token>),
     ExpectedRBracket(Vec<Token>),
+    UnexpectedEnd,
+    TooDeep,
 }
 
 #[derive(Debug, Clone)]
@@ -92,7 +94,7 @@ fn tokenize(mut s: &str) -> Result<Vec<Token>, ParseError> {
 impl<L: Language> Pattern<L> {
     pub fn parse(s: &str) -> Result<Self, ParseError> {
         let tok = tokenize(s)?;
-        let (re, rest) = parse_pattern(&tok)?;
+        let (re, rest) = parse_pattern(&tok, 0)?;
 
         if !rest.is_empty() {
             return Err(ParseError::RemainingRest(to_vec(rest)));
@@ -109,23 +111,32 @@ impl<L: Language> RecExpr<L> {
     }
 }
 
-fn parse_pattern<L: Language>(tok: &[Token]) -> Result<(Pattern<L>, &[Token]), ParseError> {
-    let (mut pat, mut tok) = parse_pattern_nosubst(tok)?;
+/// The deepest nesting of parentheses and substitutions a pattern may have.
+const MAX_DEPTH: usize = 128;
+
+fn parse_pattern<L: Language>(
+    tok: &[Token],
+    depth: usize,
+) -> Result<(Pattern<L>, &[Token]), ParseError> {
+    if depth > MAX_DEPTH {
+        return Err(ParseError::TooDeep);
+    }
+    let (mut pat, mut tok) = parse_pattern_nosubst(tok, depth)?;
     while let Some(Token::LBracket) = tok.get(0) {
         tok = &tok[1..];
-        let (l, tok2) = parse_pattern(tok)?;
+        let (l, tok2) = parse_pattern(tok, depth + 1)?;
         tok = tok2;
 
-        let Token::ColonEquals = &tok[0] else {
-            return Err(ParseError::ExpectedColonEquals(to_vec(tok)));
+        let Some(Token::ColonEquals) = tok.get(0) else {
+            return Err(end_or(tok, ParseError::ExpectedColonEquals));
         };
         tok = &tok[1..];
 
-        let (r, tok2) = parse_pattern(tok)?;
+        let (r, tok2) = parse_pattern(tok, depth + 1)?;
         tok = tok2;
 
-        let Token::RBracket = &tok[0] else {
-            return Err(ParseError::ExpectedRBracket(to_vec(tok)));
+        let Some(Token::RBracket) = tok.get(0) else {
+            return Err(end_or(tok, ParseError::ExpectedRBracket));
         };
         tok = &tok[1..];
 
@@ -136,27 +147,34 @@ fn parse_pattern<L: Language>(tok: &[Token]) -> Result<(Pattern<L>, &[Token]), P
 
 fn parse_pattern_nosubst<L: Language>(
     mut tok: &[Token],
+    depth: usize,
 ) -> Result<(Pattern<L>, &[Token]), ParseError> {
-    if let Token::PVar(p) = &tok[0] {
+    let Some(first) = tok.get(0) else {
+        return Err(ParseError::UnexpectedEnd);
+    };
+
+    if let Token::PVar(p) = first {
         let pat = Pattern::PVar(p.to_string());
         return Ok((pat, &tok[1..]));
     }
 
-    if let Token::LParen = tok[0] {
+    if let Token::LParen = first {
         tok = &tok[1..];
 
-        let Token::Ident(op) = &tok[0] else {
-            return Err(ParseError::ParseState(to_vec(tok)));
+        let Some(Token::Ident(op)) = tok.get(0) else {
+            return Err(end_or(tok, ParseError::ParseState));
         };
         tok = &tok[1..];
 
         let mut syntax_elems = vec![NestedSyntaxElem::String(op.to_string())];
         loop {
-            if let Token::RParen = tok[0] {
-                break;
-            };
+            match tok.get(0) {
+                Some(Token::RParen) => break,
+                None => return Err(ParseError::UnexpectedEnd),
+                _ => {}
+            }
 
-            let (se, tok2) = parse_nested_syntax_elem(tok)?;
+            let (se, tok2) = parse_nested_syntax_elem(tok, depth)?;
             tok = tok2;
             syntax_elems.push(se);
         }
@@ -183,7 +201,7 @@ fn parse_pattern_nosubst<L: Language>(
         let re = Pattern::ENode(node, syntax_elems);
         Ok((re, tok))
     } else {
-        let Token::Ident(op) = &tok[0] else {
+        let Token::Ident(op) = first else {
             return Err(ParseError::ParseState(to_vec(tok)));
         };
         tok = &tok[1..];
@@ -205,12 +223,13 @@ enum NestedSyntaxElem<L: Language> {
 
 fn parse_nested_syntax_elem<L: Language>(
     tok: &[Token],
+    depth: usize,
 ) -> Result<(NestedSyntaxElem<L>, &[Token]), ParseError> {
-    if let Token::Slot(slot) = &tok[0] {
+    if let Some(Token::Slot(slot)) = tok.get(0) {
         return Ok((NestedSyntaxElem::Slot(*slot), &tok[1..]));
     }
 
-    parse_pattern::<L>(tok).map(|(x, rest)| (NestedSyntaxElem::Pattern(x), rest))
+    parse_pattern::<L>(tok, depth + 1).map(|(x, rest)| (NestedSyntaxElem::Pattern(x), rest))
 }
 
 // print:
@@ -268,6 +287,15 @@ impl<L: Language> std::fmt::Display for RecExpr<L> {
 impl<L: Language> std::fmt::Debug for RecExpr<L> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:?}", re_to_pattern(self))
+    }
+}
+
+/// Maps an exhausted token stream to `UnexpectedEnd`, and otherwise wraps the remaining tokens with `make`.
+fn end_or(tok: &[Token], make: fn(Vec<Token>) -> ParseError) -> ParseError {
+    if tok.is_empty() {
+        ParseError::UnexpectedEnd
+    } else {
+        make(to_vec(tok))
     }
 }
 

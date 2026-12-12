@@ -45,14 +45,14 @@ impl Slot {
 
     /// Generates a named slot like `$xyz`
     pub fn named(s: &str) -> Slot {
-        if let Ok(x) = s.parse::<u32>() {
-            return Slot(x * 4); // numeric
+        if let Some(numeric) = s.parse::<u32>().ok().and_then(|x| x.checked_mul(4)) {
+            return Slot(numeric); // numeric; an overflowing number falls through to a named slot
         }
 
         SLOT_TABLE.with_borrow_mut(|tab| {
             if s.starts_with("f") {
-                if let Ok(x) = s[1..].parse::<u32>() {
-                    let out = x * 4 + 1;
+                let fresh = s[1..].parse::<u32>().ok().and_then(|x| x.checked_mul(4)?.checked_add(1));
+                if let Some(out) = fresh.filter(|out| out.checked_add(4).is_some()) {
                     if tab.fresh_idx <= out {
                         tab.fresh_idx = out + 4;
                     }

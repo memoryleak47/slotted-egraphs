@@ -1,3 +1,5 @@
+mod parse_errors;
+
 #[test]
 fn is_deterministic_hasher() {
     use slotted_egraphs::HashSet;
