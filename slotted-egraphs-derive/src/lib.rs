@@ -309,7 +309,7 @@ fn produce_from_syntax1(name: &Ident, e: &Option<Expr>, v: &Variant) -> Option<T
             let mut children = &elems[1..];
             let mut rest = children;
             #(
-                let #fields = (0..=children.len()).filter_map(|n| {
+                let #fields = (0..=children.len()).rev().filter_map(|n| {
                     let a = &children[..n];
                     rest = &children[n..];
 

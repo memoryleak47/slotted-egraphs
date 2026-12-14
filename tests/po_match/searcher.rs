@@ -77,3 +77,25 @@ fn search_sees_all_po_nodes_in_class() {
         assert_eq!(ms[0].class, class);
     }
 }
+
+#[test]
+fn po_search_with_no_edges_ignores_element_order() {
+    let mut eg = EGraph::default();
+    add_po(&mut eg, &["5", "7", "9"], &[]);
+
+    for tokens in [["5", "7", "9"], ["9", "5", "7"], ["7", "9", "5"]] {
+        assert_eq!(po_search(&eg, &tokens).len(), 1, "{tokens:?}");
+    }
+}
+
+#[test]
+fn po_search_with_no_edges_matches_any_subset_through_an_ellipsis() {
+    let mut eg = EGraph::default();
+    add_po(&mut eg, &["5", "7", "9"], &[]);
+
+    assert_eq!(po_search(&eg, &["9", "..."]).len(), 1);
+    assert_eq!(po_search(&eg, &["9", "5", "..."]).len(), 1);
+    // Without `...` the pattern must account for every element.
+    assert_eq!(po_search(&eg, &["9", "5"]).len(), 0);
+    assert_eq!(po_search(&eg, &["9", "11", "..."]).len(), 0);
+}

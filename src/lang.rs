@@ -494,8 +494,9 @@ impl LanguageChildren for PartialOrder {
         out
     }
 
-    fn from_syntax(_: &[SyntaxElem]) -> Option<Self> {
-        None
+    fn from_syntax(elems: &[SyntaxElem]) -> Option<Self> {
+        let elements = Vec::<AppliedId>::from_syntax(elems)?;
+        Some(PartialOrder::new(elements, Vec::new()))
     }
 
     fn weak_shape_impl(&mut self, m: &mut (SlotMap, u32)) {

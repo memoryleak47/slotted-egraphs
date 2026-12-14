@@ -20,9 +20,9 @@ name = "sdql"
 
 [dependencies]
 rustc-hash = "2.1.1"
-slotted-egraphs-derive = "=0.0.36"
+# slotted-egraphs-derive = "=0.0.36"
 smallvec = "1.14.0"
-# slotted-egraphs-derive = { path = "slotted-egraphs-derive" }
+slotted-egraphs-derive = { path = "slotted-egraphs-derive" }
 symbol_table = { version = "0.3", features = ["global"] }
 vec-collections = "0.4.3"
 
