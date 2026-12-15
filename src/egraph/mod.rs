@@ -248,9 +248,11 @@ impl<L: Language, N: Analysis<L>> EGraph<L, N> {
         l
     }
 
-    /// Prints the contents of the E-Graph. Helpful for debugging.
-    pub fn dump(&self) {
-        println!("");
+    /// Returns the contents of the E-Graph as text. Helpful for debugging.
+    pub fn dump(&self) -> String {
+        use std::fmt::Write;
+        let mut out = String::new();
+        writeln!(out).unwrap();
         let mut v: Vec<(&Id, &EClass<L, N>)> = self.classes.iter().collect();
         v.sort_by_key(|(x, _)| *x);
 
@@ -266,24 +268,25 @@ impl<L: Language, N: Analysis<L>> EGraph<L, N> {
                 .map(|x| x.to_string())
                 .collect::<Vec<_>>()
                 .join(", ");
-            println!("\n{:?}({}):", i, &slot_str);
+            writeln!(out, "\n{:?}({}):", i, &slot_str).unwrap();
 
-            println!(">> {:?}", &c.syn_enode);
+            writeln!(out, ">> {:?}", &c.syn_enode).unwrap();
 
             for (sh, psn) in &c.nodes {
                 let n = sh.apply_slotmap(&psn.elem);
 
                 #[cfg(feature = "explanations")]
-                println!(" - {n:?}    [originally {:?}]", psn.src_id);
+                writeln!(out, " - {n:?}    [originally {:?}]", psn.src_id).unwrap();
 
                 #[cfg(not(feature = "explanations"))]
-                println!(" - {n:?}");
+                writeln!(out, " - {n:?}").unwrap();
             }
             for pp in &c.group.generators() {
-                println!(" -- {:?}", pp.elem);
+                writeln!(out, " -- {:?}", pp.elem).unwrap();
             }
         }
-        println!("");
+        writeln!(out).unwrap();
+        out
     }
 
     // The resulting e-nodes are written as they exist in the e-class.

@@ -137,6 +137,6 @@ where
 
     // `start` did not reach `goal` in `steps` steps.
     // or it saturated before then
-    runner.egraph.dump();
+    println!("{}", runner.egraph.dump());
     assert!(false);
 }

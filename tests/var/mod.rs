@@ -15,7 +15,7 @@ fn xy_eq_yz_causes_redundancy() {
     let a = eg.add_expr(RecExpr::parse("(f $0 $1)").unwrap());
     let b = eg.add_expr(RecExpr::parse("(f $1 $2)").unwrap());
     eg.union(&a, &b);
-    eg.dump();
+    println!("{}", eg.dump());
     let ids = eg.ids();
     assert_eq!(ids.len(), 1);
     let id = ids[0];
