@@ -3,6 +3,7 @@ use crate::*;
 mod complex;
 mod dfs;
 mod language;
+mod nested;
 mod rewrite;
 mod searcher;
 

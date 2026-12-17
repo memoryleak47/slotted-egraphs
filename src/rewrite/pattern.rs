@@ -9,6 +9,12 @@ pub enum Pattern<L: Language> {
     ENode(L, Vec<Pattern<L>>),
     PVar(String),                                             // ?x
     Subst(Box<Pattern<L>>, Box<Pattern<L>>, Box<Pattern<L>>), // Subst(b, x, t) means `b[x := t]`
+    /// A partial-order node whose elements are matched by `tokens`; `template` fixes the node kind.
+    Po {
+        template: L,
+        tokens: Vec<PoToken<Pattern<L>>>,
+        get_po: PoGetter<L>,
+    },
 }
 
 // We write this as pattern[subst] for short.
@@ -46,6 +52,7 @@ pub fn pattern_subst<L: Language, N: Analysis<L>>(
             eg.subst_method = Some(method);
             out
         }
+        Pattern::Po { .. } => panic!("a partial-order pattern cannot be instantiated"),
     }
 }
 
@@ -67,7 +74,7 @@ pub fn lookup_rec_expr<L: Language, N: Analysis<L>>(
 
 pub fn pattern_to_re<L: Language>(pat: &Pattern<L>) -> RecExpr<L> {
     let Pattern::ENode(n, children) = &pat else {
-        panic!()
+        panic!("only plain node patterns convert to a RecExpr")
     };
     let children: Vec<RecExpr<L>> = children.iter().map(|x| pattern_to_re(x)).collect();
     RecExpr {
