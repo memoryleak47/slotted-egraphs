@@ -98,10 +98,7 @@ impl<L: Language> Pattern<L> {
     }
 
     /// Parses a pattern in which `...` may stand among the children of a partial-order node.
-    pub fn parse_po(
-        s: &str,
-        get_po: fn(&L) -> Option<&PartialOrder>,
-    ) -> Result<Self, ParseError> {
+    pub fn parse_po(s: &str, get_po: fn(&L) -> Option<&PartialOrder>) -> Result<Self, ParseError> {
         Self::parse_with(s, Some(get_po))
     }
 
@@ -123,6 +120,41 @@ impl<L: Language> RecExpr<L> {
     pub fn parse(s: &str) -> Result<Self, ParseError> {
         let pat = Pattern::parse(s)?;
         Ok(pattern_to_re(&pat))
+    }
+}
+
+impl<L: Language> MultiPattern<L> {
+    // "?a == pat, ?b == pat, ..."
+    pub fn parse(s: &str) -> Result<Self, ParseError> {
+        let mut out = Vec::new();
+        for x in s.split(",") {
+            let x = x.trim();
+            if x.is_empty() {
+                continue;
+            }
+
+            let v: Box<[&str]> = x.split("==").collect();
+            assert_eq!(v.len(), 2);
+            let var: Pattern<L> = Pattern::parse(v[0])?;
+            let rhs: Pattern<L> = Pattern::parse(v[1])?;
+            let Pattern::PVar(v) = var else {
+                panic!("{var} isn't a PVar")
+            };
+            let Pattern::ENode(n, children) = rhs else {
+                panic!("{rhs} isn't an e-node")
+            };
+            let children = children
+                .into_iter()
+                .map(|x| {
+                    let Pattern::PVar(xx) = x else {
+                        panic!("child {x} isn't a PVar")
+                    };
+                    xx
+                })
+                .collect();
+            out.push((v, n, children));
+        }
+        Ok(MultiPattern { pats: out })
     }
 }
 
@@ -235,7 +267,14 @@ fn parse_pattern_nosubst<L: Language>(
                     NestedSyntaxElem::String(_) | NestedSyntaxElem::Slot(_) => None,
                 })
                 .collect();
-            return Ok((Pattern::Po { template: node, tokens, get_po: PoGetter(get_po) }, tok));
+            return Ok((
+                Pattern::Po {
+                    template: node,
+                    tokens,
+                    get_po: PoGetter(get_po),
+                },
+                tok,
+            ));
         }
         let syntax_elems = syntax_elems
             .into_iter()
@@ -355,6 +394,30 @@ impl<L: Language> std::fmt::Debug for RecExpr<L> {
     }
 }
 
+impl<L: Language> std::fmt::Display for MultiPattern<L> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (i, (pv, n, children)) in self.pats.iter().enumerate() {
+            let children = children.iter().map(|x| Pattern::PVar(x.clone())).collect();
+            let pat = Pattern::ENode(n.clone(), children);
+            write!(f, "{pv} == {pat}")?;
+            if i != self.pats.len() - 1 {
+                write!(f, ", ")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<L: Language> std::fmt::Debug for MultiPattern<L> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self)
+    }
+}
+
+fn to_vec<T: Clone>(t: &[T]) -> Vec<T> {
+    t.iter().cloned().collect()
+}
+
 /// Maps an exhausted token stream to `UnexpectedEnd`, and otherwise wraps the remaining tokens with `make`.
 fn end_or(tok: &[Token], make: fn(Vec<Token>) -> ParseError) -> ParseError {
     if tok.is_empty() {
@@ -362,8 +425,4 @@ fn end_or(tok: &[Token], make: fn(Vec<Token>) -> ParseError) -> ParseError {
     } else {
         make(to_vec(tok))
     }
-}
-
-fn to_vec<T: Clone>(t: &[T]) -> Vec<T> {
-    t.iter().cloned().collect()
 }

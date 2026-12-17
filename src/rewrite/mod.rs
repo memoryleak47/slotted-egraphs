@@ -19,6 +19,9 @@ pub use searcher_applier::*;
 mod po_rewrite;
 pub use po_rewrite::*;
 
+mod multipat;
+pub use multipat::*;
+
 /// An equational rewrite rule.
 pub struct Rewrite<L: Language, N: Analysis<L> = ()> {
     pub(crate) searcher: Box<dyn Fn(&EGraph<L, N>) -> Box<dyn Any>>,
