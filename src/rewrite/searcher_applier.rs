@@ -80,6 +80,13 @@ fn collect_pvars<L: Language>(pat: &Pattern<L>, out: &mut Vec<String>) {
             collect_pvars(x, out);
             collect_pvars(t, out);
         }
+        Pattern::Po { tokens, .. } => {
+            for t in tokens {
+                if let PoToken::Elem(p) = t {
+                    collect_pvars(p, out);
+                }
+            }
+        }
     }
 }
 

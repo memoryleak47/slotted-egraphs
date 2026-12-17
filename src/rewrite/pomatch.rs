@@ -6,6 +6,7 @@ use crate::LineOrder;
 pub(crate) type Index = usize;
 
 /// A token of a partial-order pattern: an element pattern or `...`.
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub enum PoToken<P> {
     /// Matches exactly one element.
     Elem(P),

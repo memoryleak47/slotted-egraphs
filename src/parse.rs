@@ -10,6 +10,7 @@ pub enum ParseError {
     ExpectedRBracket(Vec<Token>),
     UnexpectedEnd,
     TooDeep,
+    EllipsisNotInOrder(String),
 }
 
 #[derive(Debug, Clone)]
@@ -93,8 +94,20 @@ fn tokenize(mut s: &str) -> Result<Vec<Token>, ParseError> {
 // parse:
 impl<L: Language> Pattern<L> {
     pub fn parse(s: &str) -> Result<Self, ParseError> {
+        Self::parse_with(s, None)
+    }
+
+    /// Parses a pattern in which `...` may stand among the children of a partial-order node.
+    pub fn parse_po(
+        s: &str,
+        get_po: fn(&L) -> Option<&PartialOrder>,
+    ) -> Result<Self, ParseError> {
+        Self::parse_with(s, Some(get_po))
+    }
+
+    fn parse_with(s: &str, get_po: Option<GetPo<L>>) -> Result<Self, ParseError> {
         let tok = tokenize(s)?;
-        let (re, rest) = parse_pattern(&tok, 0)?;
+        let (re, rest) = parse_pattern(&tok, 0, get_po)?;
 
         if !rest.is_empty() {
             return Err(ParseError::RemainingRest(to_vec(rest)));
@@ -103,6 +116,8 @@ impl<L: Language> Pattern<L> {
         Ok(re)
     }
 }
+
+type GetPo<L> = fn(&L) -> Option<&PartialOrder>;
 
 impl<L: Language> RecExpr<L> {
     pub fn parse(s: &str) -> Result<Self, ParseError> {
@@ -117,14 +132,15 @@ const MAX_DEPTH: usize = 128;
 fn parse_pattern<L: Language>(
     tok: &[Token],
     depth: usize,
+    get_po: Option<GetPo<L>>,
 ) -> Result<(Pattern<L>, &[Token]), ParseError> {
     if depth > MAX_DEPTH {
         return Err(ParseError::TooDeep);
     }
-    let (mut pat, mut tok) = parse_pattern_nosubst(tok, depth)?;
+    let (mut pat, mut tok) = parse_pattern_nosubst(tok, depth, get_po)?;
     while let Some(Token::LBracket) = tok.get(0) {
         tok = &tok[1..];
-        let (l, tok2) = parse_pattern(tok, depth + 1)?;
+        let (l, tok2) = parse_pattern(tok, depth + 1, get_po)?;
         tok = tok2;
 
         let Some(Token::ColonEquals) = tok.get(0) else {
@@ -132,7 +148,7 @@ fn parse_pattern<L: Language>(
         };
         tok = &tok[1..];
 
-        let (r, tok2) = parse_pattern(tok, depth + 1)?;
+        let (r, tok2) = parse_pattern(tok, depth + 1, get_po)?;
         tok = tok2;
 
         let Some(Token::RBracket) = tok.get(0) else {
@@ -148,6 +164,7 @@ fn parse_pattern<L: Language>(
 fn parse_pattern_nosubst<L: Language>(
     mut tok: &[Token],
     depth: usize,
+    get_po: Option<GetPo<L>>,
 ) -> Result<(Pattern<L>, &[Token]), ParseError> {
     let Some(first) = tok.get(0) else {
         return Err(ParseError::UnexpectedEnd);
@@ -174,28 +191,58 @@ fn parse_pattern_nosubst<L: Language>(
                 _ => {}
             }
 
-            let (se, tok2) = parse_nested_syntax_elem(tok, depth)?;
+            if get_po.is_some() && matches!(tok.get(0), Some(Token::Ident(i)) if i == "...") {
+                tok = &tok[1..];
+                syntax_elems.push(NestedSyntaxElem::Ellipsis);
+                continue;
+            }
+
+            let (se, tok2) = parse_nested_syntax_elem(tok, depth, get_po)?;
             tok = tok2;
             syntax_elems.push(se);
         }
         tok = &tok[1..];
 
+        let has_ellipsis = syntax_elems
+            .iter()
+            .any(|x| matches!(x, NestedSyntaxElem::Ellipsis));
         let syntax_elems_mock: Vec<_> = syntax_elems
             .iter()
+            .filter(|x| !matches!(x, NestedSyntaxElem::Ellipsis))
             .map(|x| match x {
                 NestedSyntaxElem::String(s) => SyntaxElem::String(s.clone()),
                 NestedSyntaxElem::Slot(s) => SyntaxElem::Slot(*s),
                 NestedSyntaxElem::Pattern(_) => SyntaxElem::AppliedId(AppliedId::null()),
+                NestedSyntaxElem::Ellipsis => unreachable!("ellipses are filtered out above"),
             })
             .collect();
-        let node = L::from_syntax(&syntax_elems_mock)
-            .ok_or_else(|| ParseError::FromSyntaxFailed(syntax_elems_mock))?;
+        let Some(node) = L::from_syntax(&syntax_elems_mock) else {
+            return Err(if has_ellipsis {
+                ParseError::EllipsisNotInOrder(op.to_string())
+            } else {
+                ParseError::FromSyntaxFailed(syntax_elems_mock)
+            });
+        };
+        if has_ellipsis {
+            let get_po = get_po
+                .filter(|f| f(&node).is_some())
+                .ok_or_else(|| ParseError::EllipsisNotInOrder(op.to_string()))?;
+            let tokens = syntax_elems
+                .into_iter()
+                .filter_map(|x| match x {
+                    NestedSyntaxElem::Pattern(pat) => Some(PoToken::Elem(pat)),
+                    NestedSyntaxElem::Ellipsis => Some(PoToken::Ellipsis),
+                    NestedSyntaxElem::String(_) | NestedSyntaxElem::Slot(_) => None,
+                })
+                .collect();
+            return Ok((Pattern::Po { template: node, tokens, get_po }, tok));
+        }
         let syntax_elems = syntax_elems
             .into_iter()
             .filter_map(|x| match x {
                 NestedSyntaxElem::Pattern(pat) => Some(pat),
-                NestedSyntaxElem::String(_) => None,
-                NestedSyntaxElem::Slot(_) => None,
+                NestedSyntaxElem::String(_) | NestedSyntaxElem::Slot(_) => None,
+                NestedSyntaxElem::Ellipsis => unreachable!("handled above"),
             })
             .collect();
         let re = Pattern::ENode(node, syntax_elems);
@@ -219,17 +266,19 @@ enum NestedSyntaxElem<L: Language> {
     Pattern(Pattern<L>),
     Slot(Slot),
     String(String),
+    Ellipsis,
 }
 
 fn parse_nested_syntax_elem<L: Language>(
     tok: &[Token],
     depth: usize,
+    get_po: Option<GetPo<L>>,
 ) -> Result<(NestedSyntaxElem<L>, &[Token]), ParseError> {
     if let Some(Token::Slot(slot)) = tok.get(0) {
         return Ok((NestedSyntaxElem::Slot(*slot), &tok[1..]));
     }
 
-    parse_pattern::<L>(tok, depth + 1).map(|(x, rest)| (NestedSyntaxElem::Pattern(x), rest))
+    parse_pattern::<L>(tok, depth + 1, get_po).map(|(x, rest)| (NestedSyntaxElem::Pattern(x), rest))
 }
 
 // print:
@@ -265,6 +314,22 @@ impl<L: Language> std::fmt::Display for Pattern<L> {
                     write!(f, ")")?;
                 }
                 Ok(())
+            }
+            Pattern::Po {
+                template, tokens, ..
+            } => {
+                let op = template.to_syntax().into_iter().find_map(|e| match e {
+                    SyntaxElem::String(s) => Some(s),
+                    _ => None,
+                });
+                write!(f, "({}", op.unwrap_or_default())?;
+                for t in tokens {
+                    match t {
+                        PoToken::Elem(p) => write!(f, " {p}")?,
+                        PoToken::Ellipsis => write!(f, " ...")?,
+                    }
+                }
+                write!(f, ")")
             }
             Pattern::PVar(p) => write!(f, "?{p}"),
             Pattern::Subst(b, x, t) => write!(f, "{b}[{x} := {t}]"),

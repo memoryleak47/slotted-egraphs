@@ -109,9 +109,7 @@ fn ematch_impl<L: Language, N: Analysis<L>>(
         Pattern::ENode(n, children) => {
             let mut out = Vec::new();
             for nn in eg.enodes_applied(&i) {
-                let d = std::mem::discriminant(n);
-                let dd = std::mem::discriminant(&nn);
-                if d != dd {
+                if !have_same_discriminant(n, &nn) {
                     continue;
                 };
 
@@ -120,7 +118,53 @@ fn ematch_impl<L: Language, N: Analysis<L>>(
             out
         }
         Pattern::Subst(..) => panic!(),
+        Pattern::Po {
+            template,
+            tokens,
+            get_po,
+        } => {
+            let mut out = Vec::new();
+            for nn in eg.enodes_applied(&i) {
+                let Some(po) = usable_po(template, &nn, *get_po) else {
+                    continue;
+                };
+                let results = po_match_all(
+                    tokens,
+                    &po.elements,
+                    &po.order,
+                    st.clone(),
+                    state_key,
+                    |p: &Pattern<L>, e: &AppliedId, s: &State| {
+                        ematch_impl(p, s.clone(), e.clone(), eg)
+                    },
+                );
+                out.extend(results.into_iter().map(|r| r.state));
+            }
+            out
+        }
     }
+}
+
+fn have_same_discriminant<L: Language>(n: &L, nn: &L) -> bool {
+    std::mem::discriminant(n) == std::mem::discriminant(nn)
+}
+
+/// Returns the order of `nn` if it is a slot-free node of the same kind as `template`.
+fn usable_po<'a, L: Language>(
+    template: &L,
+    nn: &'a L,
+    get_po: fn(&L) -> Option<&PartialOrder>,
+) -> Option<&'a PartialOrder> {
+    if !have_same_discriminant(template, nn) {
+        return None;
+    }
+
+    let nullified_node = nullify_app_ids(nn);
+    if !nullified_node.all_slot_occurrences().is_empty() {
+        return None;
+    }
+
+    get_po(nn)
 }
 
 fn ematch_node<L: Language, N: Analysis<L>>(
