@@ -125,7 +125,7 @@ fn ematch_impl<L: Language, N: Analysis<L>>(
         } => {
             let mut out = Vec::new();
             for nn in eg.enodes_applied(&i) {
-                let Some(po) = usable_po(template, &nn, *get_po) else {
+                let Some(po) = usable_po(template, &nn, get_po.0) else {
                     continue;
                 };
                 let results = po_match_all(

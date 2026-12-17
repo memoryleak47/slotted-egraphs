@@ -235,7 +235,7 @@ fn parse_pattern_nosubst<L: Language>(
                     NestedSyntaxElem::String(_) | NestedSyntaxElem::Slot(_) => None,
                 })
                 .collect();
-            return Ok((Pattern::Po { template: node, tokens, get_po }, tok));
+            return Ok((Pattern::Po { template: node, tokens, get_po: PoGetter(get_po) }, tok));
         }
         let syntax_elems = syntax_elems
             .into_iter()

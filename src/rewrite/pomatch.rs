@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::hash::Hash;
 
-use crate::LineOrder;
+use crate::{LineOrder, PartialOrder};
 
 pub(crate) type Index = usize;
 
@@ -12,6 +12,29 @@ pub enum PoToken<P> {
     Elem(P),
     /// Matches any number of elements, including none.
     Ellipsis,
+}
+
+/// A function that exposes the partial order of a node; it takes no part in pattern equality or hashing.
+pub struct PoGetter<L>(pub fn(&L) -> Option<&PartialOrder>);
+
+impl<L> Clone for PoGetter<L> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<L> Copy for PoGetter<L> {}
+
+impl<L> PartialEq for PoGetter<L> {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl<L> Eq for PoGetter<L> {}
+
+impl<L> std::hash::Hash for PoGetter<L> {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
 
 /// A successful match of a partial-order pattern.

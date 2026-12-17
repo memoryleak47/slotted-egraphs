@@ -13,7 +13,7 @@ pub enum Pattern<L: Language> {
     Po {
         template: L,
         tokens: Vec<PoToken<Pattern<L>>>,
-        get_po: fn(&L) -> Option<&PartialOrder>,
+        get_po: PoGetter<L>,
     },
 }
 
