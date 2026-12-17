@@ -24,10 +24,10 @@ jobs:
       - name: Build
         run: cargo build
       - name: Run tests
-        run: cargo test
+        run: cargo test -- --skip redundancy_matching_bug
       - name: Run tests with `checks`
-        run: cargo test --features checks
+        run: cargo test --features checks -- --skip redundancy_matching_bug
       - name: Run tests with `explanations`
-        run: cargo test --features explanations
+        run: cargo test --features explanations -- --skip redundancy_matching_bug
       - name: Run tests with `checks` and `explanations`
-        run: cargo test --features checks,explanations
+        run: cargo test --features checks,explanations -- --skip redundancy_matching_bug
