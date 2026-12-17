@@ -23,6 +23,8 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.toml') }}
       - name: Build
         run: cargo build
+      # redundancy_matching_bug* fail on upstream/main too (ematch can't match repeated
+      # slots over redundant slots); remove the --skip flags once upstream fixes it.
       - name: Run tests
         run: cargo test -- --skip redundancy_matching_bug
       - name: Run tests with `checks`
