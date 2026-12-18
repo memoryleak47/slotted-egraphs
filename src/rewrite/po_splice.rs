@@ -1,4 +1,5 @@
 use crate::*;
+use super::po_rewrite::generate_pattern;
 use itertools::iproduct;
 
 /// The elements one right-hand-side token expands to, with their order among themselves.
@@ -112,4 +113,191 @@ fn remap_old_edges<'a>(
         .filter(|e| segment_of[e.before].is_none() || segment_of[e.before] != segment_of[e.after])
         .flat_map(|e| iproduct!(&image[e.before], &image[e.after]))
         .map(|(&x, &y)| (x, y))
+}
+
+/// A token of a splice rewrite: an element pattern, a `?name*` splice, or `...`.
+#[derive(Clone, Debug)]
+pub enum SpliceToken<P> {
+    Elem(P),
+    Splice(String),
+    Ellipsis,
+}
+
+/// Rebuilds a matched [`PartialOrder`] node with each matched segment replaced by the
+/// right-hand side tokens, splicing in the statements of every `?name*` body.
+///
+/// `lhs_segments[s]` is the number of element tokens of the s-th `...`-delimited segment of
+/// the left-hand side, and `get_splice` extracts a spliceable body from an e-node.
+pub struct PoSpliceApplier<L: Language> {
+    pub rewrite: Vec<SpliceToken<Pattern<L>>>,
+    pub lhs_segments: Vec<usize>,
+    pub mk_po: fn(PartialOrder) -> L,
+    pub get_splice: fn(&L) -> Option<&PartialOrder>,
+}
+
+impl<L: Language> PoSpliceApplier<L> {
+    /// The number of right-hand side tokens in each `...`-delimited segment.
+    fn rhs_segment_sizes(&self) -> Vec<usize> {
+        segment_sizes(&self.rewrite, |t| matches!(t, SpliceToken::Ellipsis))
+    }
+
+    /// For each non-`...` rhs token, the parts it can expand to under match `m`.
+    ///
+    /// An element has one alternative; a splice has one per spliceable body of its class,
+    /// so a splice bound to a class with no such body has none.
+    fn alternatives<N: Analysis<L>>(&self, eg: &mut EGraph<L, N>, m: &PoMatch) -> Vec<Vec<Part>> {
+        let mut out = Vec::new();
+        for token in &self.rewrite {
+            match token {
+                SpliceToken::Ellipsis => {}
+                SpliceToken::Elem(p) => out.push(vec![Part {
+                    elements: vec![pattern_subst(eg, p, &m.subst)],
+                    order: Vec::new(),
+                }]),
+                SpliceToken::Splice(name) => out.push(match m.subst.get(name) {
+                    None => Vec::new(),
+                    Some(id) => eg
+                        .enodes_applied(id)
+                        .iter()
+                        .filter_map(|n| (self.get_splice)(n))
+                        .map(|po| Part {
+                            elements: po.elements.clone(),
+                            order: po.order.clone(),
+                        })
+                        .collect(),
+                }),
+            }
+        }
+        out
+    }
+
+    /// Groups one choice of parts per token into the replaced segments of the match.
+    fn replaced_segments(&self, m: &PoMatch, choice: Vec<Part>) -> Vec<(Vec<usize>, Vec<Part>)> {
+        let mut choice = choice.into_iter();
+        let mut next_matched = 0;
+        let mut replaced = Vec::new();
+        for (size, parts) in self.lhs_segments.iter().zip(self.rhs_segment_sizes()) {
+            let matched = m.assignment[next_matched..next_matched + size].to_vec();
+            next_matched += size;
+            let parts: Vec<Part> = choice.by_ref().take(parts).collect();
+            if !matched.is_empty() {
+                replaced.push((matched, parts));
+            }
+        }
+        replaced
+    }
+}
+
+/// Every way of picking one alternative per token, in token order.
+///
+/// No tokens gives a single empty choice; a token with no alternatives gives no choice.
+fn combinations(options: Vec<Vec<Part>>) -> Vec<Vec<Part>> {
+    options
+        .into_iter()
+        .fold(vec![Vec::new()], |partials, alternatives| {
+            partials
+                .iter()
+                .flat_map(|prefix| {
+                    alternatives.iter().map(move |part| {
+                        let mut choice = prefix.clone();
+                        choice.push(part.clone());
+                        choice
+                    })
+                })
+                .collect()
+        })
+}
+
+impl<L: Language, N: Analysis<L>> Applier<L, N> for PoSpliceApplier<L> {
+    type Match = PoMatch;
+
+    fn apply(&self, eg: &mut EGraph<L, N>, matches: Vec<Self::Match>) -> Vec<Id> {
+        let mut touched = Vec::new();
+        for m in matches {
+            let class = eg.mk_sem_identity_applied_id(m.class);
+            let to_pattern = m.complete_slotmap(&class);
+            let old = PartialOrder::new(
+                m.node.elements.iter().map(|e| e.apply_slotmap(&to_pattern)).collect(),
+                m.node.order.iter().map(|e| (e.before, e.after)).collect(),
+            );
+
+            for choice in combinations(self.alternatives(eg, &m)) {
+                let replaced = self.replaced_segments(&m, choice);
+                let Some(po) = splice_po(&old, &replaced) else {
+                    continue;
+                };
+                let new_po = eg.add((self.mk_po)(po));
+                eg.union(&class.apply_slotmap(&to_pattern), &new_po);
+                touched.push(eg.find_applied_id(&new_po).id);
+            }
+        }
+        touched
+    }
+}
+
+/// The name of a `?name*` splice token, if `token` is one.
+fn splice_name(token: &str) -> Option<&str> {
+    let name = token.strip_prefix('?')?.strip_suffix('*')?;
+    let bad = |c: char| c == '(' || c == ')' || c.is_whitespace();
+    (!name.is_empty() && !name.contains(bad)).then_some(name)
+}
+
+/// Splits a token list at `...` and returns the token count of each segment.
+fn segment_sizes<T>(tokens: &[T], is_ellipsis: impl Fn(&T) -> bool) -> Vec<usize> {
+    let mut sizes = vec![0];
+    for t in tokens {
+        if is_ellipsis(t) {
+            sizes.push(0);
+        } else {
+            *sizes.last_mut().unwrap() += 1;
+        }
+    }
+    sizes
+}
+
+/// Builds a rewrite that replaces matched elements of a [`PartialOrder`] node and may splice
+/// in the elements of another body.
+///
+/// Each token is `"..."`, a [`Pattern`], or (rhs only) `"?name*"`. Panics if the sides have a
+/// different number of `...`, or an rhs segment is non-empty where its lhs segment is empty.
+pub fn po_splice_rewrite<L: Language + 'static, N: Analysis<L> + 'static>(
+    lhs: &[&str],
+    rhs: &[&str],
+    get_po: fn(&L) -> Option<&PartialOrder>,
+    mk_po: fn(PartialOrder) -> L,
+) -> Rewrite<L, N> {
+    let lhs_segments = segment_sizes(lhs, |t| *t == "...");
+    let rhs_segments = segment_sizes(rhs, |t| *t == "...");
+    assert_eq!(
+        lhs_segments.len(),
+        rhs_segments.len(),
+        "po_splice_rewrite: lhs and rhs must have the same number of `...`"
+    );
+    for (l, r) in lhs_segments.iter().zip(&rhs_segments) {
+        assert!(
+            *l > 0 || *r == 0,
+            "po_splice_rewrite: an rhs segment needs a non-empty lhs segment to anchor it"
+        );
+    }
+
+    let rewrite = rhs
+        .iter()
+        .map(|t| match (*t, splice_name(t)) {
+            ("...", _) => SpliceToken::Ellipsis,
+            (_, Some(name)) => SpliceToken::Splice(name.to_string()),
+            (t, None) => SpliceToken::Elem(Pattern::parse(t).unwrap()),
+        })
+        .collect();
+
+    let searcher = PoSearcher {
+        pattern: generate_pattern(lhs),
+        get_po,
+    };
+    let applier = PoSpliceApplier {
+        rewrite,
+        lhs_segments,
+        mk_po,
+        get_splice: get_po,
+    };
+    Rewrite::from_parts(searcher, applier)
 }

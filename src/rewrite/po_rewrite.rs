@@ -19,7 +19,7 @@ pub struct PoMatch {
 
 impl PoMatch {
     /// Extends `slotmap` with a fresh pattern slot for every e-graph slot it does not yet cover.
-    fn complete_slotmap(&self, class: &AppliedId) -> SlotMap {
+    pub(super) fn complete_slotmap(&self, class: &AppliedId) -> SlotMap {
         let mut map = self.slotmap.clone();
         let used = self.node.elements.iter().flat_map(|e| e.slots()).chain(class.slots());
 
@@ -159,7 +159,7 @@ impl<L: Language, N: Analysis<L>> Applier<L, N> for PoApplier<L, N> {
 }
 
 /// Parses each token as `...` or as a [`Pattern`].
-fn generate_pattern<L: Language>(tokens: &[&str]) -> Vec<PoToken<Pattern<L>>> {
+pub(super) fn generate_pattern<L: Language>(tokens: &[&str]) -> Vec<PoToken<Pattern<L>>> {
     tokens
         .iter()
         .map(|t| match *t {

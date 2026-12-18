@@ -113,3 +113,109 @@ fn a_remap_that_would_be_cyclic_is_none() {
     // A and B are matched as one run, but U sits between them.
     assert!(splice_po(&old, &[(vec![0, 2], vec![part(&l[3..4], &[])])]).is_none());
 }
+
+fn drop_else_rule(get_po: fn(&PoLang) -> Option<&PartialOrder>) -> Rewrite<PoLang> {
+    po_splice_rewrite(
+        &["...", "(pair ?c ?e)", "..."],
+        &["...", "(pair ?c 0)", "?e*", "..."],
+        get_po,
+        PoLang::Po,
+    )
+}
+
+fn outer_of(eg: &mut EGraph<PoLang>, inner: AppliedId) -> AppliedId {
+    let one = eg.add_expr(RecExpr::parse("1").unwrap());
+    let tail = eg.add_expr(RecExpr::parse("9").unwrap());
+    let pair = eg.add(PoLang::Pair(one, inner));
+    eg.add(PoLang::Po(PartialOrder::new(vec![pair, tail], vec![(0, 1)])))
+}
+
+fn same_class(eg: &EGraph<PoLang>, a: &AppliedId, b: &AppliedId) -> bool {
+    eg.find_applied_id(a) == eg.find_applied_id(b)
+}
+
+fn only_two_element_bodies(n: &PoLang) -> Option<&PartialOrder> {
+    po_of(n).filter(|p| p.elements.len() == 2)
+}
+
+#[test]
+fn splice_flattens_the_bound_body() {
+    let mut eg = EGraph::<PoLang>::default();
+    let inner = add_po(&mut eg, &["7", "8"], &[(0, 1)]);
+    let outer = outer_of(&mut eg, inner);
+
+    apply_rewrites(&mut eg, &[drop_else_rule(po_of)]);
+
+    let flat = po_nodes(&eg, &outer)
+        .into_iter()
+        .find(|p| p.elements.len() == 4)
+        .expect("a flattened body");
+    let expected = leaves(&mut eg, &["(pair 1 0)", "7", "8", "9"]);
+    for (got, want) in flat.elements.iter().zip(&expected) {
+        assert!(same_class(&eg, got, want));
+    }
+    assert_eq!(pairs(&flat), vec![(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]);
+}
+
+#[test]
+fn splicing_an_empty_body_adds_only_the_rebuilt_element() {
+    let mut eg = EGraph::<PoLang>::default();
+    let inner = add_po(&mut eg, &[], &[]);
+    let outer = outer_of(&mut eg, inner);
+
+    apply_rewrites(&mut eg, &[drop_else_rule(po_of)]);
+
+    let rebuilt = po_nodes(&eg, &outer)
+        .into_iter()
+        .find(|p| p.elements.len() == 2 && !same_class(&eg, &p.elements[0], &p.elements[1]))
+        .filter(|p| {
+            let want = eg.add_expr(RecExpr::parse("(pair 1 0)").unwrap());
+            same_class(&eg, &p.elements[0], &want)
+        })
+        .expect("the rebuilt body");
+    assert_eq!(pairs(&rebuilt), vec![(0, 1)]);
+}
+
+#[test]
+fn a_splice_bound_to_a_non_body_is_skipped() {
+    let mut eg = EGraph::<PoLang>::default();
+    let five = eg.add_expr(RecExpr::parse("5").unwrap());
+    let outer = outer_of(&mut eg, five);
+
+    apply_rewrites(&mut eg, &[drop_else_rule(po_of)]);
+
+    assert_eq!(po_nodes(&eg, &outer).len(), 1);
+}
+
+#[test]
+fn a_body_the_splice_guard_rejects_is_not_spliced() {
+    let mut eg = EGraph::<PoLang>::default();
+    let inner = add_po(&mut eg, &["6", "7", "8"], &[(0, 1), (1, 2)]);
+    let outer = outer_of(&mut eg, inner);
+
+    apply_rewrites(&mut eg, &[drop_else_rule(only_two_element_bodies)]);
+
+    assert_eq!(po_nodes(&eg, &outer).len(), 1);
+}
+
+#[test]
+#[should_panic]
+fn mismatched_ellipsis_counts_panic() {
+    let _: Rewrite<PoLang> = po_splice_rewrite(
+        &["...", "(pair ?c ?e)"],
+        &["(pair ?c 0)"],
+        po_of,
+        PoLang::Po,
+    );
+}
+
+#[test]
+#[should_panic]
+fn rhs_segment_without_lhs_anchor_panics() {
+    let _: Rewrite<PoLang> = po_splice_rewrite(
+        &["...", "(pair ?c ?e)"],
+        &["(pair ?c 0)", "...", "?e*"],
+        po_of,
+        PoLang::Po,
+    );
+}
