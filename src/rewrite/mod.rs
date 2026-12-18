@@ -19,6 +19,9 @@ pub use searcher_applier::*;
 mod po_rewrite;
 pub use po_rewrite::*;
 
+mod po_splice;
+pub use po_splice::*;
+
 mod multipat;
 pub use multipat::*;
 

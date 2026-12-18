@@ -374,7 +374,14 @@ impl PartialOrder {
     ///
     /// Sorts and deduplicates the edges, then stores their transitive closure.
     /// Panics if an edge index is out of bounds or the edges contain a cycle.
-    pub fn new(elements: Vec<AppliedId>, mut edges: Vec<(LineIndex, LineIndex)>) -> Self {
+    pub fn new(elements: Vec<AppliedId>, edges: Vec<(LineIndex, LineIndex)>) -> Self {
+        Self::try_new(elements, edges).expect("PartialOrder edges contain a cycle")
+    }
+
+    /// Like `new`, but returns `None` instead of panicking when the edges contain a cycle.
+    ///
+    /// Still panics if an edge index is out of bounds.
+    pub fn try_new(elements: Vec<AppliedId>, mut edges: Vec<(LineIndex, LineIndex)>) -> Option<Self> {
         edges.sort();
         edges.dedup();
 
@@ -385,7 +392,7 @@ impl PartialOrder {
         );
 
         if !Self::are_acyclic(n, edges.clone()) {
-            panic!("PartialOrder edges contain a cycle");
+            return None;
         }
 
         let order = Self::transitive_closure(n, edges)
@@ -393,7 +400,7 @@ impl PartialOrder {
             .map(|(before, after)| LineOrder { before, after })
             .collect();
 
-        PartialOrder { elements, order }
+        Some(PartialOrder { elements, order })
     }
 
     /// Returns whether `edges` over `cardinality` elements contain no cycle (Kahn's algorithm).

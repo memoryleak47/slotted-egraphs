@@ -6,6 +6,7 @@ mod language;
 mod nested;
 mod rewrite;
 mod searcher;
+mod splice;
 
 define_language! {
     pub enum PoLang {
